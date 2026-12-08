@@ -2586,14 +2586,33 @@ X86TargetLowering::LowerCall(TargetLowering::CallLoweringInfo &CLI,
     // address.
   } else if (Callee->getOpcode() == ISD::GlobalAddress ||
              Callee->getOpcode() == ISD::ExternalSymbol) {
-    // Lower direct calls to global addresses and external symbols. Setting
-    // ForCall to true here has the effect of removing WrapperRIP when possible
-    // to allow direct calls to be selected without first materializing the
-    // address into a register.
-    Callee = LowerGlobalOrExternal(Callee, DAG, /*ForCall=*/true, &IsImpCall);
-  } else if (Subtarget.isTarget64BitILP32() &&
+    if (Subtarget.getTargetTriple().isP32L64()) {
+      // A 32-bit pointer to a known symbol is still a direct call.  Retype the
+      // symbol to the i64 operand X86ISD::CALL requires instead of
+      // materialising a 32-bit address and extending it; the relocation and
+      // its PLT flag are unchanged.
+      if (auto *G = dyn_cast<GlobalAddressSDNode>(Callee))
+        Callee = DAG.getTargetGlobalAddress(G->getGlobal(), dl, MVT::i64,
+                                            G->getOffset(),
+                                            G->getTargetFlags());
+      else {
+        auto *E = cast<ExternalSymbolSDNode>(Callee);
+        Callee = DAG.getTargetExternalSymbol(E->getSymbol(), MVT::i64,
+                                             E->getTargetFlags());
+      }
+    } else {
+      // Lower direct calls to global addresses and external symbols. Setting
+      // ForCall to true here has the effect of removing WrapperRIP when
+      // possible to allow direct calls to be selected without first
+      // materializing the address into a register.
+      Callee =
+          LowerGlobalOrExternal(Callee, DAG, /*ForCall=*/true, &IsImpCall);
+    }
+  } else if ((Subtarget.isTarget64BitILP32() ||
+              Subtarget.getTargetTriple().isP32L64()) &&
              Callee.getValueType() == MVT::i32) {
-    // Zero-extend the 32-bit Callee address into a 64-bit according to x32 ABI
+    // Zero-extend the 32-bit Callee address into 64 bits.  This is x32's rule
+    // and P32L64's: a pointer is unsigned, unlike MS __ptr32.
     Callee = DAG.getNode(ISD::ZERO_EXTEND, dl, MVT::i64, Callee);
   } else if (Is64Bit && CB && isCFGuardCall(CB)) {
     // We'll use a specific psuedo instruction for tail calls to control flow
@@ -2612,9 +2631,19 @@ X86TargetLowering::LowerCall(TargetLowering::CallLoweringInfo &CLI,
         GA->getGlobal(), dl, GA->getValueType(0), 0, X86II::MO_NO_FLAG);
   }
 
+  // LowerGlobalOrExternal keeps the callee at pointer width, which on x32 is
+  // i32.  X86ISD::CALL requires an i64 callee, so widen it here.  P32L64
+  // reaches this point with an i64 symbol already (see above).
+  if (Is64Bit && Callee.getValueType() == MVT::i32 &&
+      Subtarget.isTarget64BitILP32())
+    Callee = DAG.getNode(ISD::ZERO_EXTEND, dl, MVT::i64, Callee);
+
   if (Is64Bit && !Subtarget.isTarget64BitILP32() &&
+      !Subtarget.getTargetTriple().isP32L64() &&
       Callee.getValueType() == MVT::i32) {
     // On 64-bit targets, extend 32-bit MS __ptr32 callees before the call.
+    // P32L64 is excluded: its 32-bit callee is an ordinary pointer and is
+    // matched directly by the CALL64pcrel32_i32 patterns.
     // Use sign-extension for __sptr and zero-extension for __uptr.
     assert(CB && "CallBase expected for 32-bit callee");
     ISD::NodeType ExtOpc = ISD::SIGN_EXTEND;

@@ -333,6 +333,15 @@ let isCall = 1, Uses = [RSP, SSP], SchedRW = [WriteJump] in {
                         (outs), (ins i64i32imm_brtarget:$dst),
                         "call{q}\t$dst", []>, OpSize32,
                       Requires<[In64BitMode]>;
+  // P32L64: a direct call whose callee is a 32-bit pointer.  Same encoding as
+  // CALL64pcrel32 (the return address is still 64-bit); only the operand type
+  // differs, so that the i32 symbol patterns can select it.
+  let isCodeGenOnly = 1 in
+  def CALL64pcrel32_i32 : Ii32PCRel<0xE8, RawFrm,
+                        (outs), (ins i32imm_brtarget:$dst),
+                        "call{q}\t$dst", []>, OpSize32,
+                      Requires<[In64BitMode]>;
+
   def CALL64r       : I<0xFF, MRM2r, (outs), (ins GR64:$dst),
                         "call{q}\t{*}$dst", [(X86call GR64:$dst)]>,
                       Requires<[In64BitMode,NotUseIndirectThunkCalls,ImportCallOptimizationDisabled]>;

@@ -4283,6 +4283,32 @@ void X86InstrInfo::copyPhysReg(MachineBasicBlock &MBB,
                                const DebugLoc &DL, Register DestReg,
                                Register SrcReg, bool KillSrc,
                                bool RenamableDest, bool RenamableSrc) const {
+  // P32L64: a 32-bit pointer has to be usable where the backend wants a
+  // 64-bit address register (memory operands in 64-bit mode).  Writing the low
+  // half of the destination zero-extends, which is exactly the invariant:
+  // every P32L64 pointer names an address below 4 GiB.
+  if (Subtarget.is64Bit() &&
+      Subtarget.getTargetTriple().isP32L64()) {
+    if (X86::GR64RegClass.contains(DestReg) &&
+        X86::GR32RegClass.contains(SrcReg)) {
+      Register Sub = getRegisterInfo().getSubReg(DestReg, X86::sub_32bit);
+      BuildMI(MBB, MI, DL, get(X86::MOV32rr), Sub)
+          .addReg(SrcReg, getKillRegState(KillSrc));
+      return;
+    }
+    // The other direction: a 64-bit register whose value is a pointer (RBP for
+    // frameaddress, or a value widened for an address operand) narrowed back to
+    // the 32-bit pointer.  The high half is dropped, which is the invariant:
+    // every P32L64 pointer, stack ones included, names an address below 4 GiB.
+    if (X86::GR32RegClass.contains(DestReg) &&
+        X86::GR64RegClass.contains(SrcReg)) {
+      Register Sub = getRegisterInfo().getSubReg(SrcReg, X86::sub_32bit);
+      BuildMI(MBB, MI, DL, get(X86::MOV32rr), DestReg)
+          .addReg(Sub, getKillRegState(KillSrc));
+      return;
+    }
+  }
+
   // First deal with the normal symmetric copies.
   bool HasAVX = Subtarget.hasAVX();
   bool HasVLX = Subtarget.hasVLX();

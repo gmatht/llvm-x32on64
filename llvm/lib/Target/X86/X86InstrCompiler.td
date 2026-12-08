@@ -1484,6 +1484,13 @@ def : Pat<(X86call (i32 texternalsym:$dst)),
 def : Pat<(X86call (i32 imm:$dst)),
           (CALLpcrel32 imm:$dst)>, Requires<[CallImmAddr]>;
 
+// P32L64 keeps the callee at 32 bits in 64-bit mode, so the symbol patterns
+// above (typed i64) cannot match it.
+def : Pat<(X86call (i32 tglobaladdr:$dst)),
+          (CALL64pcrel32_i32 tglobaladdr:$dst)>, Requires<[In64BitMode]>;
+def : Pat<(X86call (i32 texternalsym:$dst)),
+          (CALL64pcrel32_i32 texternalsym:$dst)>, Requires<[In64BitMode]>;
+
 def : Pat<(X86call_globaladdr tglobaladdr:$dst),
           (CALL64m RIP, 1, zero_reg, tglobaladdr:$dst, zero_reg)>;
 

@@ -98,11 +98,12 @@ X86ELFMCAsmInfo::X86ELFMCAsmInfo(const Triple &T,
     : MCAsmInfoELF(T, Options) {
   bool is64Bit = T.isX86_64();
   bool isX32 = T.isX32();
+  bool isP32L64 = T.isP32L64();
 
   // For ELF, x86-64 pointer size depends on the ABI.
-  // For x86-64 without the x32 ABI, pointer size is 8. For x86 and for x86-64
-  // with the x32 ABI, pointer size remains the default 4.
-  CodePointerSize = (is64Bit && !isX32) ? 8 : 4;
+  // For x86-64 without the x32 ABI, pointer size is 8. For x86, x86-64 with
+  // the x32 ABI, and P32L64, pointer size remains the default 4.
+  CodePointerSize = (is64Bit && !isX32 && !isP32L64) ? 8 : 4;
 
   // OTOH, stack slot size is always 8 for x86-64, even with the x32 ABI.
   CalleeSaveStackSlotSize = is64Bit ? 8 : 4;

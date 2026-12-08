@@ -371,6 +371,7 @@ public:
     GNUF64,
     GNUSF,
     GNUX32,
+    P32L64,
     GNUILP32,
     CODE16,
     EABI,
@@ -768,7 +769,11 @@ public:
            Env == Triple::GNUEABI || Env == Triple::GNUEABIT64 ||
            Env == Triple::GNUEABIHF || Env == Triple::GNUEABIHFT64 ||
            Env == Triple::GNUF32 || Env == Triple::GNUF64 ||
-           Env == Triple::GNUSF || Env == Triple::GNUX32;
+           Env == Triple::GNUSF || Env == Triple::GNUX32 ||
+           // P32L64 is x86-64's glibc ABI with narrow pointers, so it has
+           // glibc's runtime functions: in particular the _Float128 math
+           // entry points, which the x86 backend only offers to GNU targets.
+           Env == Triple::P32L64;
   }
 
   /// Tests whether the OS is Haiku.
@@ -1247,6 +1252,11 @@ public:
     EnvironmentType Env = getEnvironment();
     return Env == Triple::GNUX32 || Env == Triple::MuslX32;
   }
+
+  /// Tests whether the target is P32L64: 32-bit pointers with 64-bit
+  /// long/size_t/off_t in 64-bit mode.  Not the same ABI as X32, which also
+  /// narrows long.
+  bool isP32L64() const { return getEnvironment() == Triple::P32L64; }
 
   /// Tests whether the target is eBPF.
   bool isBPF() const {

@@ -75,7 +75,11 @@ X86TargetLowering::X86TargetLowering(const X86TargetMachine &TM,
                                      const X86Subtarget &STI)
     : TargetLowering(TM, STI), Subtarget(STI) {
   bool UseX87 = !Subtarget.useSoftFloat() && Subtarget.hasX87();
-  MVT PtrVT = Subtarget.isTarget64BitLP64() ? MVT::i64 : MVT::i32;
+  // isTarget64BitLP64() describes the scalars, and P32L64 keeps those LP64;
+  // its pointers are still 32-bit, so it must not select i64 here.
+  bool Ptr64 = Subtarget.isTarget64BitLP64() &&
+               !Subtarget.getTargetTriple().isP32L64();
+  MVT PtrVT = Ptr64 ? MVT::i64 : MVT::i32;
 
   // Set up the TargetLowering object.
 
@@ -29161,7 +29165,12 @@ SDValue X86TargetLowering::LowerFRAMEADDR(SDValue Op, SelectionDAG &DAG) const {
       RegInfo->getPtrSizedFrameRegister(DAG.getMachineFunction());
   SDLoc dl(Op);  // FIXME probably not meaningful
   unsigned Depth = Op.getConstantOperandVal(0);
-  assert(((FrameReg == X86::RBP && VT == MVT::i64) ||
+  // P32L64 asks the 64-bit frame register for a 32-bit value; the narrowing
+  // copy is handled in X86InstrInfo::copyPhysReg.  Valid because every P32L64
+  // pointer, stack ones included, must name an address below 4 GiB.
+  assert(((FrameReg == X86::RBP &&
+           (VT == MVT::i64 ||
+            (VT == MVT::i32 && Subtarget.getTargetTriple().isP32L64()))) ||
           (FrameReg == X86::EBP && VT == MVT::i32)) &&
          "Invalid Frame Register!");
   SDValue FrameAddr = DAG.getCopyFromReg(DAG.getEntryNode(), dl, FrameReg, VT);

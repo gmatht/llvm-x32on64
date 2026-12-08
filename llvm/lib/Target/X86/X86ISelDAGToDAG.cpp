@@ -314,6 +314,29 @@ namespace {
       else
         Index = CurDAG->getRegister(0, VT);
 
+      // P32L64: a 32-bit register folded into an address is a signed byte
+      // offset - the index of a GEP - not a pointer.  Zero-extending it
+      // turns a negative offset into an address above 4 GiB: LSR rewrites
+      // an array walk as `sym + n + (i - n)`, the `+n` folds into the
+      // displacement, and `i - n` starts negative, so the first access
+      // landed at `sym + 0x100000000`.  A pointer on its own stays
+      // unsigned (zero-extended).  A 32-bit base with no symbolic
+      // displacement keeps the plain unsigned LEA, and the index of a
+      // symbol-relative address may already be i64 here (rustc's GEP
+      // indices are), in which case only the i32 parts are widened.
+      if (Subtarget->is64Bit() && Subtarget->getTargetTriple().isP32L64()) {
+        auto SignExtendOffset = [&](SDValue V) -> SDValue {
+          if (V.getSimpleValueType() != MVT::i32)
+            return V;
+          return SDValue(CurDAG->getMachineNode(X86::MOVSX64rr32, DL, MVT::i64,
+                                                V), 0);
+        };
+        if (AM.hasSymbolicDisplacement() && AM.Base_Reg.getNode())
+          Base = SignExtendOffset(Base);
+        if (AM.IndexReg.getNode())
+          Index = SignExtendOffset(Index);
+      }
+
       // These are 32-bit even in 64-bit mode since RIP-relative offset
       // is 32-bit.
       if (AM.GV)
@@ -3369,11 +3392,19 @@ bool X86DAGToDAGISel::selectLEA64_Addr(SDValue N, SDValue &Base, SDValue &Scale,
     Base = CurDAG->getTargetInsertSubreg(SubReg, DL, MVT::i64, ImplDef, Base);
   }
 
-  [[maybe_unused]] EVT IndexType = Index.getValueType();
+  EVT IndexType = Index.getValueType();
   RN = dyn_cast<RegisterSDNode>(Index);
   if (RN && RN->getReg() == 0)
     Index = CurDAG->getRegister(0, MVT::i64);
-  else {
+  else if (IndexType == MVT::i64 &&
+           Subtarget->getTargetTriple().isP32L64()) {
+    // P32L64: getAddressOperands already sign-extended a 32-bit variable index
+    // folded into an address with a symbolic displacement to i64, and this
+    // target's LEA64_Addr takes a 64-bit index as it stands.  Re-inserting the
+    // low 32 bits, as the sub-32-bit path below does, would drop the sign and
+    // put a negative offset back above 4 GiB; the equal-type assertion is for
+    // the sub-32-bit operands only.
+  } else {
     assert((IndexType == BaseType) &&
            "Expect to be extending 8/16/32-bit registers for use in LEA");
     SDValue ImplDef = SDValue(CurDAG->getMachineNode(X86::IMPLICIT_DEF, DL,
@@ -5856,7 +5887,8 @@ void X86DAGToDAGISel::Select(SDNode *Node) {
   }
   case ISD::BRIND:
   case X86ISD::NT_BRIND: {
-    if (Subtarget->isTarget64BitILP32()) {
+    if (Subtarget->isTarget64BitILP32() ||
+        Subtarget->getTargetTriple().isP32L64()) {
       // Converts a 32-bit register to a 64-bit, zero-extended version of
       // it. This is needed because x86-64 can do many things, but jmp %r32
       // ain't one of them.

@@ -444,6 +444,12 @@ void X86PassConfig::addIRPasses() {
 }
 
 bool X86PassConfig::addInstSelector() {
+  // FastISel assumes LP64 register widths and 64-bit addressing; it miscompiles
+  // P32L64.  TargetPassConfig has already chosen a selector by now, so turn it
+  // off here, where SelectionDAGISel will read the flag.
+  if (TM->getTargetTriple().isP32L64())
+    TM->setFastISel(false);
+
   // Install an instruction selector.
   addPass(createX86ISelDag(getX86TargetMachine(), getOptLevel()));
 
